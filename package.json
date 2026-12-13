@@ -33,7 +33,7 @@
     "@modelcontextprotocol/client": "2.4.0",
     "@stripe/link-integrations-eve": "0.6.0",
     "ai": "7.0.186",
-    "eve": "1.6.1",
+    "eve": "1.11.0",
     "jose": "6.2.17",
     "next": "16.4.6",
     "parse5": "8.1.1",

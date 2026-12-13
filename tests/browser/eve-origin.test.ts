@@ -1,10 +1,24 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
+// @ts-expect-error Eve's in-process run registry has no public test API.
+import { registerInProcessRun } from "../../node_modules/eve/dist/src/execution/hosts.js";
+// @ts-expect-error Eve does not publish declarations for session membership fixtures.
+import { SESSION_MEMBERS_ATTRIBUTE, sessionMembersAttribute } from "../../node_modules/eve/dist/src/execution/session-members.js";
 import channel from "../../agent/channels/eve";
 
 const password = "synthetic-operator-password-at-least-32-bytes";
 const authorization = `Basic ${Buffer.from(`operator:${password}`).toString("base64")}`;
 const cancel = channel.routes!.find(route => route.method === "POST" && route.path.endsWith("/:sessionId/cancel"))!;
 const stream = channel.routes!.find(route => route.method === "GET" && route.path.endsWith("/:sessionId/stream"))!;
+
+beforeAll(() => {
+  const operator = { issuer: "bell:operator", principalType: "user", principalId: "operator" };
+  const members = sessionMembersAttribute({
+    auth: { ...operator, authenticator: "http-basic" },
+    audienceAuth: { ...operator, authenticator: "local-dev" },
+  });
+  return registerInProcessRun("synthetic-session", () => ({ attributes: { [SESSION_MEMBERS_ATTRIBUTE]: members } }));
+});
+
 afterEach(() => { vi.unstubAllEnvs(); });
 it.each(["0", "1"])("rejects cross-origin Basic writes without falling through to dev auth (%s)", async dev => {
   vi.stubEnv("EVE_DEV", dev); vi.stubEnv("BELL_OPERATOR_USERNAME", "operator"); vi.stubEnv("BELL_OPERATOR_PASSWORD", password);
