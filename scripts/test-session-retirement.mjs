@@ -23,26 +23,30 @@ const remember = (events) => {
 };
 
 try {
+  const firstSignal = AbortSignal.timeout(90_000);
   const created = await client.sessions.create({
     message: "Bounded integration test: use run to visit https://example.com/, then snapshot. Reply with the page title. Do not visit other sites, use saved Contexts or vaults, or send messages.",
-    signal: AbortSignal.timeout(90_000),
+    signal: firstSignal,
   });
   session = created.session;
-  const first = await created.delivery.result();
+  const first = await created.delivery.result({ signal: firstSignal });
   remember((await session.snapshot()).events);
   assert.equal(first.status, "completed");
   assert.ok(first.reply?.includes("Example Domain"));
   assert.equal(browserIds.size, 1);
-  const second = await (await session.send(
+  const secondSignal = AbortSignal.timeout(45_000);
+  const followUp = await session.send(
     "Without navigating, use snapshot to confirm the current page title and URL. Reply briefly.",
-    { signal: AbortSignal.timeout(45_000) },
-  )).result();
+    { signal: secondSignal },
+  );
+  const second = await followUp.result({ signal: secondSignal });
   remember((await session.snapshot()).events);
   assert.equal(second.status, "completed");
   assert.equal(browserIds.size, 1, "Follow-up must reuse the same hosted browser");
-  const end = await session.end({ reason: "Completed browser retirement regression" });
+  const endSignal = AbortSignal.timeout(20_000);
+  const end = await session.end({ signal: endSignal, reason: "Completed browser retirement regression" });
   try {
-    const result = await end.result({ signal: AbortSignal.timeout(20_000) });
+    const result = await end.result({ signal: endSignal });
     assert.ok(result.sessionEnded && result.status !== "failed");
   } catch (error) {
     if (!ClientError.is(error) || error.code !== "session_expired") throw error;

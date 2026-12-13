@@ -7,6 +7,11 @@ import { activeTurn, openInteractions, signInEnding } from "eve/events";
 import { useState } from "react";
 import { browserPreview } from "./projection";
 
+function sessionEnded(error: unknown) {
+  return (SessionNotActiveError.is(error) && !error.retryable)
+    || (ClientError.is(error) && error.code === "session_expired");
+}
+
 export default function Chat({ sessionId, demoUrl, priceLine }: { sessionId?: string; demoUrl: string; priceLine?: string }) {
   const router = useRouter();
   const [input, setInput] = useState("");
@@ -20,9 +25,11 @@ export default function Chat({ sessionId, demoUrl, priceLine }: { sessionId?: st
         window.history.replaceState(null, "", `/s/${encodeURIComponent(session.sessionId)}`);
     },
   });
-  const busy = agent.status === "busy";
-  const waiting = busy || agent.status === "resuming" || retiring;
-  const canStop = activeTurn(agent.view) !== undefined;
+  // Eve can retain a busy projection after the session stream expires.
+  const ended = sessionEnded(agent.error);
+  const canRestart = !retiring && (ended || agent.status === "idle");
+  const waiting = ended || retiring || agent.status !== "idle";
+  const canStop = !ended && activeTurn(agent.view) !== undefined;
   const preview = browserPreview(agent.events);
   const pending = openInteractions(agent.view).filter(({ request }) => request.kind !== "sign-in");
   async function send(text: string) {
@@ -36,17 +43,17 @@ export default function Chat({ sessionId, demoUrl, priceLine }: { sessionId?: st
     }
   }
   async function newConversation() {
-    if (waiting) return;
+    if (!canRestart) return;
     setRetiring(true);
     setError("");
     try {
-      try {
-        if (agent.session) await agent.end();
-        else if (sessionId) await new Client({ baseUrl: "" }).sessions.attach(sessionId).end();
-      } catch (error) {
-        const inactive = SessionNotActiveError.is(error) && !error.retryable;
-        const expired = ClientError.is(error) && error.code === "session_expired";
-        if (!inactive && !expired) throw error;
+      if (!ended) {
+        try {
+          if (agent.session) await agent.end();
+          else if (sessionId) await new Client({ baseUrl: "" }).sessions.attach(sessionId).end();
+        } catch (error) {
+          if (!sessionEnded(error)) throw error;
+        }
       }
       agent.newSession();
       setInput("");
@@ -68,7 +75,7 @@ export default function Chat({ sessionId, demoUrl, priceLine }: { sessionId?: st
         </div>
         <button
           className="new-chat"
-          disabled={waiting}
+          disabled={!canRestart}
           onClick={() => void newConversation()}
         >
           New conversation
@@ -124,16 +131,16 @@ export default function Chat({ sessionId, demoUrl, priceLine }: { sessionId?: st
               ))}
           </div>
           <p role="status" className="muted">
-            {waiting ? "Working…" : "Ready"}
+            {ended ? "Conversation ended" : waiting ? "Working…" : "Ready"}
           </p>
           {(error || agent.error) && (
             <p role="alert">
               {error || "The agent request failed. If the development server restarted, start a fresh conversation."}
-              {" "}<button type="button" disabled={waiting} onClick={() => void newConversation()}>Start a fresh conversation</button>
+              {" "}<button type="button" disabled={!canRestart} onClick={() => void newConversation()}>Start a fresh conversation</button>
             </p>
           )}
           {pending.map(({ interactionId, request }) => (
-            <fieldset key={interactionId}>
+            <fieldset key={interactionId} disabled={ended}>
               <legend>{request.prompt}</legend>
               {request.options?.map((option) => (
                 <button

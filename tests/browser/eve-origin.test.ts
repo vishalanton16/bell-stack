@@ -3,6 +3,7 @@ import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { registerInProcessRun } from "../../node_modules/eve/dist/src/execution/hosts.js";
 // @ts-expect-error Eve does not publish declarations for session membership fixtures.
 import { SESSION_MEMBERS_ATTRIBUTE, sessionMembersAttribute } from "../../node_modules/eve/dist/src/execution/session-members.js";
+import { localOperatorAuth, operatorAuth } from "../../server/operator-auth";
 import channel from "../../agent/channels/eve";
 
 const password = "synthetic-operator-password-at-least-32-bytes";
@@ -10,29 +11,40 @@ const authorization = `Basic ${Buffer.from(`operator:${password}`).toString("bas
 const cancel = channel.routes!.find(route => route.method === "POST" && route.path.endsWith("/:sessionId/cancel"))!;
 const stream = channel.routes!.find(route => route.method === "GET" && route.path.endsWith("/:sessionId/stream"))!;
 
-beforeAll(() => {
-  const operator = { issuer: "bell:operator", principalType: "user", principalId: "operator" };
-  const members = sessionMembersAttribute({
-    auth: { ...operator, authenticator: "http-basic" },
-    audienceAuth: { ...operator, authenticator: "local-dev" },
-  });
-  return registerInProcessRun("synthetic-session", () => ({ attributes: { [SESSION_MEMBERS_ATTRIBUTE]: members } }));
+beforeAll(async () => {
+  vi.stubEnv("EVE_DEV", "1");
+  vi.stubEnv("BELL_OPERATOR_USERNAME", "operator");
+  vi.stubEnv("BELL_OPERATOR_PASSWORD", password);
+  try {
+    const url = "http://127.0.0.1:4320/";
+    const basic = await operatorAuth(new Request(url, { headers: { authorization } }));
+    const local = await localOperatorAuth(new Request(url));
+    if (!basic || !local) throw new Error("Expected both operator authenticators.");
+    const register = (id: string, auth: typeof local) => registerInProcessRun(id, () => ({
+      attributes: { [SESSION_MEMBERS_ATTRIBUTE]: sessionMembersAttribute({ auth }) },
+    }));
+    const removeBasic = register("basic-session", basic);
+    const removeLocal = register("local-session", local);
+    return () => { removeBasic(); removeLocal(); };
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
 
 afterEach(() => { vi.unstubAllEnvs(); });
 it.each(["0", "1"])("rejects cross-origin Basic writes without falling through to dev auth (%s)", async dev => {
   vi.stubEnv("EVE_DEV", dev); vi.stubEnv("BELL_OPERATOR_USERNAME", "operator"); vi.stubEnv("BELL_OPERATOR_PASSWORD", password);
-  const callback = vi.fn(async () => ({ status: "accepted", sessionId: "synthetic-session" }));
-  const context = { params: { sessionId: "synthetic-session" }, attachSession: () => ({ cancel: callback }) };
+  const callback = vi.fn(async () => ({ status: "accepted", sessionId: "basic-session" }));
+  const context = { params: { sessionId: "basic-session" }, attachSession: () => ({ cancel: callback }) };
   for (const origin of ["https://other.example", "null", ""]) for (const credential of [authorization, "", "Basic d3Jvbmc6d3Jvbmc="]) {
-    const response = await cancel.handler(new Request("https://bell.example/eve/v1/session/synthetic-session/cancel", {
+    const response = await cancel.handler(new Request("https://bell.example/eve/v1/session/basic-session/cancel", {
       method: "POST", headers: { authorization: credential, origin, "sec-fetch-site": "cross-site", "content-type": "text/plain" }, body: "{}",
     }), context as never);
     if (!(response instanceof Response)) throw new Error("Expected an HTTP response.");
     expect(response.status).toBe(403);
   }
   expect(callback).not.toHaveBeenCalled();
-  const response = await cancel.handler(new Request("https://bell.example/eve/v1/session/synthetic-session/cancel", {
+  const response = await cancel.handler(new Request("https://bell.example/eve/v1/session/basic-session/cancel", {
     method: "POST", headers: { authorization, origin: "https://bell.example" }, body: "{}",
   }), context as never);
   if (!(response instanceof Response)) throw new Error("Expected an HTTP response.");
@@ -41,11 +53,11 @@ it.each(["0", "1"])("rejects cross-origin Basic writes without falling through t
 
 it("accepts the original origin through Next's proxy and rejects a different origin", async () => {
   vi.stubEnv("BELL_OPERATOR_USERNAME", "operator"); vi.stubEnv("BELL_OPERATOR_PASSWORD", password);
-  const callback = vi.fn(async () => ({ status: "accepted", sessionId: "synthetic-session" }));
+  const callback = vi.fn(async () => ({ status: "accepted", sessionId: "basic-session" }));
   for (const [origin, status] of [["https://bell.example", 202], ["https://other.example", 403]] as const) {
-    const response = await cancel.handler(new Request("http://127.0.0.1:4274/eve/v1/session/synthetic-session/cancel", {
+    const response = await cancel.handler(new Request("http://127.0.0.1:4274/eve/v1/session/basic-session/cancel", {
       method: "POST", headers: { authorization, origin, host: "127.0.0.1:4274", "x-forwarded-host": "bell.example", "x-forwarded-proto": "https" }, body: "{}",
-    }), { params: { sessionId: "synthetic-session" }, attachSession: () => ({ cancel: callback }) } as never);
+    }), { params: { sessionId: "basic-session" }, attachSession: () => ({ cancel: callback }) } as never);
     if (!(response instanceof Response)) throw new Error("Expected an HTTP response.");
     expect(response.status).toBe(status);
   }
@@ -56,9 +68,9 @@ it("rejects cross-site writes with default local development configuration", asy
   vi.stubEnv("EVE_DEV", "1");
   vi.stubEnv("BELL_OPERATOR_USERNAME", "");
   vi.stubEnv("BELL_OPERATOR_PASSWORD", "");
-  const callback = vi.fn(async () => ({ status: "accepted", sessionId: "synthetic-session" }));
-  const context = { params: { sessionId: "synthetic-session" }, attachSession: () => ({ cancel: callback }) };
-  const endpoint = "http://127.0.0.1:4320/eve/v1/session/synthetic-session/cancel";
+  const callback = vi.fn(async () => ({ status: "accepted", sessionId: "local-session" }));
+  const context = { params: { sessionId: "local-session" }, attachSession: () => ({ cancel: callback }) };
+  const endpoint = "http://127.0.0.1:4320/eve/v1/session/local-session/cancel";
   const crossSiteHeaders: Record<string, string>[] = [
     { origin: "https://other.example", "sec-fetch-site": "cross-site" },
     { origin: "null", "sec-fetch-site": "cross-site" },
@@ -89,9 +101,9 @@ it("advertises Basic authentication and accepts authenticated server clients", a
   vi.stubEnv("VERCEL_ENV", "production");
   vi.stubEnv("BELL_OPERATOR_USERNAME", "operator");
   vi.stubEnv("BELL_OPERATOR_PASSWORD", password);
-  const callback = vi.fn(async () => ({ status: "accepted", sessionId: "synthetic-session" }));
-  const context = { params: { sessionId: "synthetic-session" }, attachSession: () => ({ cancel: callback }) };
-  const endpoint = "https://bell.example/eve/v1/session/synthetic-session/cancel";
+  const callback = vi.fn(async () => ({ status: "accepted", sessionId: "basic-session" }));
+  const context = { params: { sessionId: "basic-session" }, attachSession: () => ({ cancel: callback }) };
+  const endpoint = "https://bell.example/eve/v1/session/basic-session/cancel";
   const unauthenticated = await cancel.handler(new Request(endpoint, { method: "POST", body: "{}" }), context as never);
   if (!(unauthenticated instanceof Response)) throw new Error("Expected an HTTP response.");
   expect(unauthenticated.status).toBe(401);
@@ -121,12 +133,12 @@ it("denies development auth for foreign URL, Host, or forwarded Host on reads an
   ];
   for (const { origin, host, forwardedHost, requestOrigin } of cases) {
     for (const route of [cancel, stream]) {
-      const request = new Request(`${requestOrigin}${route.path.replace(":sessionId", "synthetic-session")}`, {
+      const request = new Request(`${requestOrigin}${route.path.replace(":sessionId", "basic-session")}`, {
         method: route.method,
         headers: { origin, host, "x-forwarded-host": forwardedHost, "sec-fetch-site": "same-origin" },
         ...(route.method === "POST" ? { body: "{}" } : {}),
       });
-      const response = await route.handler(request, { params: { sessionId: "synthetic-session" }, attachSession } as never);
+      const response = await route.handler(request, { params: { sessionId: "basic-session" }, attachSession } as never);
       if (!(response instanceof Response)) throw new Error("Expected an HTTP response.");
       expect(response.status).toBe(401);
     }
@@ -139,21 +151,39 @@ it.each(["localhost", "127.0.0.1", "[::1]"])("accepts development reads and writ
   vi.stubEnv("BELL_OPERATOR_USERNAME", "");
   vi.stubEnv("BELL_OPERATOR_PASSWORD", "");
   const attachSession = vi.fn(() => ({
-    id: "synthetic-session",
-    cancel: async () => ({ status: "accepted", sessionId: "synthetic-session" }),
+    id: "local-session",
+    cancel: async () => ({ status: "accepted", sessionId: "local-session" }),
     getStreamTailIndex: async () => -1,
     getLineStream: async () => new ReadableStream({ start(controller) { controller.close(); } }),
   }));
   const origin = `http://${host}:4320`;
   for (const route of [cancel, stream]) {
-    const response = await route.handler(new Request(`${origin}${route.path.replace(":sessionId", "synthetic-session")}`, {
+    const response = await route.handler(new Request(`${origin}${route.path.replace(":sessionId", "local-session")}`, {
       method: route.method,
       headers: { origin, host: `${host}:4320`, "x-forwarded-host": `${host}:4320` },
       ...(route.method === "POST" ? { body: "{}" } : {}),
-    }), { params: { sessionId: "synthetic-session" }, attachSession } as never);
+    }), { params: { sessionId: "local-session" }, attachSession } as never);
     if (!(response instanceof Response)) throw new Error("Expected an HTTP response.");
     expect(response.status).toBe(route.method === "POST" ? 202 : 200);
     await response.text();
   }
   expect(attachSession).toHaveBeenCalledTimes(2);
+});
+
+it.each(["basic-session", "local-session"])("denies the other operator authenticator access to %s", async sessionId => {
+  vi.stubEnv("EVE_DEV", "1");
+  vi.stubEnv("BELL_OPERATOR_USERNAME", "operator");
+  vi.stubEnv("BELL_OPERATOR_PASSWORD", password);
+  const attachSession = vi.fn();
+  for (const route of [cancel, stream]) {
+    const path = route.path.replace(":sessionId", sessionId);
+    const response = await route.handler(new Request(new URL(path, "http://127.0.0.1:4320"), {
+      method: route.method,
+      headers: sessionId === "local-session" ? { authorization } : {},
+      ...(route.method === "POST" ? { body: "{}" } : {}),
+    }), { params: { sessionId }, attachSession } as never);
+    if (!(response instanceof Response)) throw new Error("Expected an HTTP response.");
+    expect(response.status).toBe(route.method === "POST" ? 409 : 404);
+  }
+  expect(attachSession).not.toHaveBeenCalled();
 });

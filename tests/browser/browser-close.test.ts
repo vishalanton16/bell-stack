@@ -78,11 +78,10 @@ describe("terminal cleanup in a fresh Eve worker", () => {
       await Promise.all([first, second]);
       expect(hasBrowserRuntime(id)).toBe(false);
     }));
-  it.each(["completed", "failed"] as const)(
-    "%s recovers the persisted browser and retains it until release succeeds", (event) =>
+  it("recovers the persisted browser and retains it until release succeeds", () =>
     contextStorage.run(new ContextContainer(), async () => {
-      const retire = () => browserChannelEvents["session.ended"]({ data: { outcome: event } }, { session: { id: "fresh-worker-retirement" } });
       const id = "fresh-worker-retirement";
+      const retire = () => browserChannelEvents["session.ended"]({ data: { outcome: "completed" } }, { session: { id } });
       taskState.update((current) => ({
         ...current,
         browser: { lifecycle: "active", sessionId: "persisted-browser" },

@@ -58,7 +58,7 @@ const metadata = z.object({
   totals: z.array(total).optional(),
   approval_url: z.string().optional(),
   activity_url: z.string().optional(),
-  expires_at: expiration.optional(),
+  expires_at: expiration.nullable().optional(),
   recurring: z.object({
     interval: z.string(),
     interval_count: z.number().optional(),

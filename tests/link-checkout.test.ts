@@ -81,11 +81,11 @@ describe("Link payment boundary", () => {
     const execute = vi.spyOn(native.retrieve_spend_request, "execute")
       .mockResolvedValueOnce(null)
       .mockResolvedValueOnce({
-        ...metadata, status: "requires_action", ...secrets,
+        ...metadata, expires_at: null, status: "requires_action", ...secrets,
         status_details: { ...status_details, ...secrets, requires_action: { next_action: { ...nextAction, ...secrets }, ...secrets } },
       } as never);
     await expect(retrieve.execute({ id: "spend_1" }, context)).resolves.toBeNull();
-    await expect(retrieve.execute({ id: "spend_1" }, context)).resolves.toEqual({ ...metadata, status: "requires_action", status_details });
+    await expect(retrieve.execute({ id: "spend_1" }, context)).resolves.toEqual({ ...metadata, expires_at: null, status: "requires_action", status_details });
     expect(execute).toHaveBeenCalledTimes(2);
   });
 

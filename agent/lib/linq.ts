@@ -2,7 +2,6 @@ import type { LinqChannelConfig } from "eve/channels/linq";
 import { browserChannelEvents } from "./browser-runtime";
 
 export const linqBrowserEvents: NonNullable<LinqChannelConfig["events"]> = {
-  ...browserChannelEvents,
   async "session.ended"(event, ctx) {
     try {
       await browserChannelEvents["session.ended"](event, ctx);

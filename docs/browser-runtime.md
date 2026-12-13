@@ -15,6 +15,11 @@ require `STAGEHAND_BROWSER=local`.
 Copy the root [`.env.example`](../.env.example) for Bell and integration settings.
 Hosted browser sessions always disable network logging and recording.
 
+Eve 1.11 includes the authentication method in session membership. Loopback development
+auth and HTTP Basic identify the same Bell operator, but each can access only conversations
+created with that method. Reopen a conversation with its original method or start a new
+one after switching.
+
 | Variable | Purpose |
 | --- | --- |
 | `STAGEHAND_BROWSER` | `browserbase`, `local`, or `auto`; `auto` uses Browserbase when its API key is present. |
